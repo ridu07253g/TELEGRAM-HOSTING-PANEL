@@ -118,7 +118,7 @@ REQUIRED_GROUP = "@furybytes_zone"
 BUY_NOW_URL = "https://t.me/riduu69x"
 
 DEFAULT_FILE_LIMIT = 2
-COINS_PER_EXTRA_SLOT = 10
+COINS_PER_EXTRA_SLOT = 5
 REFERRAL_COINS = 5
 
 # Additional admins: comma-separated Telegram numeric IDs.
@@ -165,6 +165,28 @@ def is_port_free(port, host="0.0.0.0"):
             return True
     except OSError:
         return False
+
+
+def ensure_event_loop_bootstrap(working_dir):
+    try:
+        sitecustomize_path = os.path.join(working_dir, "sitecustomize.py")
+        bootstrap_code = (
+            "import asyncio\n"
+            "import threading\n\n"
+            "if threading.current_thread() is threading.main_thread():\n"
+            "    try:\n"
+            "        asyncio.get_running_loop()\n"
+            "    except RuntimeError:\n"
+            "        try:\n"
+            "            asyncio.get_event_loop()\n"
+            "        except Exception:\n"
+            "            asyncio.set_event_loop(asyncio.new_event_loop())\n"
+        )
+        if not os.path.exists(sitecustomize_path):
+            with open(sitecustomize_path, "w", encoding="utf-8") as f:
+                f.write(bootstrap_code)
+    except Exception as e:
+        logger.error(f"Failed to write event loop bootstrap in {working_dir}: {e}")
 
 
 # ========== BACKGROUND FLASK SERVER (RENDER & VPS) ==========
@@ -1891,6 +1913,7 @@ def start_file_process(file_id, chat_id):
                 _update_anim("🔋", "ᴄʜᴇᴄᴋɪɴɢ ɪᴍᴘᴏʀᴛꜱ...")
                 _, i_msg = install_missing_imports(imports)
                 bot.send_message(chat_id, f"🔍 {i_msg}")
+            ensure_event_loop_bootstrap(working_dir)
             cmd = [sys.executable, target_file]
         elif ext == ".js":
             cmd = ["node", target_file]
@@ -1903,6 +1926,9 @@ def start_file_process(file_id, chat_id):
         child_env = os.environ.copy()
         child_env["PORT"] = str(free_port)
         child_env["CHILD_PORT"] = str(free_port)
+        existing_py_path = child_env.get("PYTHONPATH", "")
+        py_paths = [p for p in [working_dir, existing_py_path] if p]
+        child_env["PYTHONPATH"] = os.pathsep.join(py_paths)
 
         log_filename = f"file_{file_id}_{int(time.time())}.log"
         log_path = os.path.join(LOGS_DIR, log_filename)
